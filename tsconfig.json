@@ -16,7 +16,7 @@
     "skipLibCheck": false,
     "noEmit": true
   },
-  "include": ["src", "test", "e2e", "*.ts"],
+  "include": ["src", "test", "e2e", "scripts", "*.ts"],
   // The end-to-end suite's generated files.
   "exclude": ["e2e/.work"]
 }

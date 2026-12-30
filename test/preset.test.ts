@@ -7,6 +7,7 @@
 import {
   AUTH_METHOD_CONTRACT,
   AUTH_METHOD_PLUGIN_EXPORT,
+  authMethodPluginManifest,
   authMethodRoutePrefix,
   isUpstreamOidcPreset,
   UPSTREAM_OIDC_PRESET_EXPORT,
@@ -47,6 +48,28 @@ describe('the package', () => {
   });
 });
 
+describe('the manifest', () => {
+  it('names the config members the signer signs the client secret for, and no secret member', () => {
+    expect(authMethodPluginManifest(plugin)).toMatchObject({
+      contract: 'qauth-auth-method/1-rc.1',
+      kind: 'upstream-oidc-preset',
+      id: 'apple',
+      type: 'apple',
+      displayName: 'Apple',
+      secretPaths: [],
+      clientAssertions: [
+        { clientIdMember: 'clientId', assertionIssuerMember: 'teamId', algorithm: 'ES256' },
+      ],
+    });
+  });
+});
+
+describe('a sign-in that must be a new one', () => {
+  it('asks Apple for no prompt=login, which its documentation does not list', () => {
+    expect(preset.loginPrompt).toBe(false);
+  });
+});
+
 describe('the preset kit', () => {
   it('passes checkUpstreamOidcPreset on each config shape, with Apple’s claims and user member', () => {
     const report = checkUpstreamOidcPreset(preset, {
@@ -60,8 +83,11 @@ describe('the preset kit', () => {
     expect(report.checks).toEqual([
       'static',
       'config-schema',
+      'manifest',
       'upstream-config',
       'secret',
+      'client-assertions',
+      'secret-destination',
       'response-members',
       'identity-claims',
     ]);

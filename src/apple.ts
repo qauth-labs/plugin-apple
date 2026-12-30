@@ -25,7 +25,9 @@ import { z } from 'zod';
  *   (`plugins.keys.import`). It is ES256, valid 60 seconds, `sub` the
  *   Services ID and `aud` Apple's issuer. Its `iss` is the developer team's
  *   Team ID, which the realm's config holds (`teamId`) and the provider
- *   config names as the signed client secret's `assertionIssuer`.
+ *   config names as the signed client secret's `assertionIssuer`. The preset's
+ *   `clientAssertions` says the same as data, for the admin API and the
+ *   signer, which run no plugin code.
  * - **The response arrives as `form_post`**, a cross-site POST, which the
  *   server bounces to the GET callback so the browser brings the flow cookie.
  * - **The person's name arrives once**, in the `user` member of the first
@@ -41,6 +43,8 @@ import { z } from 'zod';
  *   (`privateRelayReceivesMail`), the address is kept as the
  *   `private_relay_email` attribute in place of `email`, so it is never the
  *   address QAuth mails.
+ * - **It documents no `prompt`**, so a sign-in that must be a new one is asked
+ *   for with `max_age=0` and `auth_time` alone (`loginPrompt: false`).
  *
  * EXPERIMENTAL, like the plugin API it is written against.
  *
@@ -277,6 +281,20 @@ export const applePreset = defineUpstreamOidcPreset<AppleConfig>({
   upstreamConfig,
   responseMembers: { [APPLE_USER_MEMBER]: carriedUser },
   identityClaims: appleIdentityClaims,
+  // Whose client the signer signs Apple's client secret for: the same members
+  // and algorithm `upstreamConfig` names. The admin API reads them from the
+  // realm's config, and the signer from what it stored; neither runs this code.
+  clientAssertions: [
+    {
+      clientIdMember: 'clientId',
+      assertionIssuerMember: 'teamId',
+      algorithm: APPLE_CLIENT_SECRET_ALGORITHM,
+    },
+  ],
+  // Apple's documentation lists no `prompt` parameter. Where a sign-in must be
+  // a new one, the server's client then sends `max_age=0` and asks for
+  // `auth_time` alone, and the ID token's `auth_time` decides.
+  loginPrompt: false,
   attributes: APPLE_ATTRIBUTES,
 });
 

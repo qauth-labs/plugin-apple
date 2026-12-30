@@ -3,8 +3,9 @@
  * image with the plugin installed on top (e2e/Dockerfile), against a mock
  * Apple at Apple's own host name. The suite configures the plugin through
  * the admin API and imports the team's key into the server's signer, as an
- * operator does, and signs in through the server's pages and Apple's
- * cross-site `form_post`, as a browser does.
+ * operator does, and signs in as a browser and the ceremony app's page do:
+ * through the server's redirects, Apple's cross-site `form_post` and the
+ * server's Interaction API.
  *
  * In order: the plugin loads, and is skipped with PLUGIN_API_ENABLED off; the
  * admin API refuses the key before the plugin is configured, then takes the
@@ -30,6 +31,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 import {
   Admin,
+  type AdminAnswer,
+  answerStep,
   APPLE,
   type ApplePerson,
   appleTeam,
@@ -40,6 +43,7 @@ import {
   databaseDump,
   es256Jwt,
   formsOf,
+  interactionIdOf,
   linkWithClass,
   literal,
   logLinesOf,
@@ -47,9 +51,12 @@ import {
   MOCK,
   mockCalls,
   mockTokenRequest,
+  readStep,
   SERVER,
   setPerson,
   sql,
+  STEPS,
+  type StepView,
 } from './harness.js';
 
 const PACKAGE = '@qauth-labs/plugin-apple';
@@ -57,25 +64,14 @@ const PACKAGE = '@qauth-labs/plugin-apple';
 const REDIRECT_URI = 'http://127.0.0.1:9/plugin-apple-e2e/callback';
 /** The callback this provider alone uses: the return URL registered at Apple. */
 const CALLBACK = 'http://localhost:3000/upstream/apple/callback';
-/** The page every refused sign-in ends on. */
-const ERROR_TITLE = 'We could not sign you in';
 
 const SIGN_IN_FAILED = 'urn:qauth:event:user.sign_in_failed:v1-rc.0';
 const REGISTERED = 'urn:qauth:event:user.registered:v1-rc.0';
-
-/**
- * How long the signer trusts a realm's key list before it reads it again
- * (QAuth's docs: operate/keys, "each process signs with the new key once it
- * reads the realm's key list again, within a minute").
- */
-const SIGNER_KEY_LIST_TRUSTED_MS = 60_000;
 
 const team = appleTeam();
 let admin: Admin;
 let clientId: string;
 let realmId: string;
-/** When a code exchange last made the signer read Apple's empty key list. */
-let emptyKeyListReadAt: number | undefined;
 
 function isRedirect(response: Response): boolean {
   return response.status === 302 || response.status === 303;
@@ -107,12 +103,14 @@ async function configure(config: Record<string, unknown> = {}): Promise<void> {
     config: { clientId: team.servicesId, teamId: team.teamId, ...config },
   };
   const configured = await admin.call('POST', '/plugins/apple/config', body, {
+    'if-match': current.etag,
     'qauth-approval': await admin.approved('plugins.update', body),
   });
   expect(configured.status, JSON.stringify(configured.body)).toBe(200);
   if (configured.body['enabled'] !== true) {
     const enableBody = { version: configured.body['version'] };
     const enabled = await admin.call('POST', '/plugins/apple/enable', enableBody, {
+      'if-match': configured.etag,
       'qauth-approval': await admin.approved('plugins.enable', enableBody),
     });
     expect(enabled.status, JSON.stringify(enabled.body)).toBe(200);
@@ -130,7 +128,7 @@ interface StartedSignIn {
 }
 
 /** An application asks the server to sign someone in through Apple. */
-async function startSignIn(): Promise<StartedSignIn> {
+async function startSignIn(extra: Readonly<Record<string, string>> = {}): Promise<StartedSignIn> {
   const jar = new CookieJar();
   const verifier = randomBytes(32).toString('base64url');
   const authorize = new URL('/oauth/authorize', SERVER);
@@ -143,11 +141,12 @@ async function startSignIn(): Promise<StartedSignIn> {
     code_challenge: createHash('sha256').update(verifier).digest('base64url'),
     code_challenge_method: 'S256',
     qauth_upstream: 'apple',
+    ...extra,
   }).toString();
   const toStart = await browse(jar, authorize);
   expect(isRedirect(toStart)).toBe(true);
   const startUrl = toStart.headers.get('location') ?? '';
-  expect(startUrl).toMatch(/^\/ui\/upstream\/apple\/start\?/);
+  expect(startUrl).toMatch(/^\/interaction\/v1-rc\.0\/upstream\/apple\/start\?/);
   const start = await browse(jar, startUrl);
   expect(start.status, await start.clone().text()).toBe(200);
   const href = linkWithClass(await start.text(), 'alt-action');
@@ -179,36 +178,76 @@ async function bounce(fields: URLSearchParams): Promise<URL> {
   return bounced;
 }
 
-/**
- * Follow the server from the callback to the application, granting consent
- * on the way when the page asks; the code the application receives.
- */
-async function toApplication(jar: CookieJar, afterCallback: Response): Promise<string> {
-  let response = afterCallback;
-  for (let step = 0; step < 10; step += 1) {
-    const location = response.headers.get('location');
-    if (isRedirect(response) && location !== null) {
-      const next = new URL(location, SERVER);
-      if (next.href.startsWith(REDIRECT_URI)) {
-        const code = next.searchParams.get('code');
-        expect(next.searchParams.get('error')).toBeNull();
-        expect(code).not.toBeNull();
-        return code ?? '';
-      }
-      response = await browse(jar, next);
+/** The interaction whose page the browser was sent to. */
+function pageOf(response: Response): string {
+  expect(isRedirect(response)).toBe(true);
+  const id = interactionIdOf(new URL(response.headers.get('location') ?? '', SERVER));
+  expect(id, String(response.headers.get('location'))).toBeDefined();
+  return id ?? '';
+}
+
+/** What the person answers a step with, on the way to the application. */
+function answerTo(view: StepView): Record<string, unknown> {
+  switch (view.step) {
+    case STEPS.upstreamLink:
+      // No account holds this Apple account: start a new one.
+      expect(view.params[STEPS.upstreamLink]).toMatchObject({
+        provider: { provider: 'apple', name: 'Apple' },
+        create: true,
+      });
+      return { decision: 'create' };
+    case STEPS.profile:
+      return {};
+    case STEPS.consent:
+      return { decision: 'allow', remember: true };
+    default:
+      throw new Error(`unexpected step ${view.step}, error ${JSON.stringify(view.error)}`);
+  }
+}
+
+/** A sign-in that reached the application. */
+interface SignedIn {
+  readonly code: string;
+  /** The application's PKCE verifier. */
+  readonly verifier: string;
+  /** The steps the person was asked on the way, in order. */
+  readonly steps: readonly string[];
+}
+
+/** Follow the server from the callback to the application, answering each step it asks. */
+async function toApplication(
+  jar: CookieJar,
+  afterCallback: Response
+): Promise<Omit<SignedIn, 'verifier'>> {
+  expect(isRedirect(afterCallback), await afterCallback.clone().text()).toBe(true);
+  const steps: string[] = [];
+  let next = new URL(afterCallback.headers.get('location') ?? '', SERVER);
+  for (let hop = 0; hop < 10; hop += 1) {
+    if (next.href.startsWith(REDIRECT_URI)) {
+      expect(next.searchParams.get('error')).toBeNull();
+      const code = next.searchParams.get('code');
+      expect(code).not.toBeNull();
+      return { code: code ?? '', steps };
+    }
+    const id = interactionIdOf(next);
+    if (id === undefined) {
+      const response = await browse(jar, next);
+      expect(isRedirect(response), await response.clone().text()).toBe(true);
+      next = new URL(response.headers.get('location') ?? '', SERVER);
       continue;
     }
-    expect(response.status, `step ${String(step)}`).toBe(200);
-    const consent = formsOf(await response.text()).find(
-      (form) =>
-        form.action.endsWith('/ui/consent') ||
-        form.buttons.some((button) => button.name === 'decision' && button.value === 'allow')
-    );
-    expect(consent, 'a consent form').toBeDefined();
-    if (consent === undefined) break;
-    const form = new URLSearchParams(consent.fields);
-    form.set('decision', 'allow');
-    response = await browse(jar, consent.action, { method: 'POST', form });
+    let view = await readStep(id);
+    for (;;) {
+      // A step asked twice is an answer the server refused.
+      expect(steps, JSON.stringify(view)).not.toContain(view.step);
+      steps.push(view.step);
+      const answered = await answerStep(jar, id, view, answerTo(view));
+      if (answered.result === 'redirect') {
+        next = new URL(answered.location, SERVER);
+        break;
+      }
+      view = answered.interaction;
+    }
   }
   throw new Error('the server did not send the browser back to the application');
 }
@@ -219,19 +258,34 @@ async function toApplication(jar: CookieJar, afterCallback: Response): Promise<s
  */
 async function signIn(
   who: ApplePerson,
-  edit: (fields: URLSearchParams) => void = () => undefined
-): Promise<{ code: string; verifier: string }> {
+  edit: (fields: URLSearchParams) => void = () => undefined,
+  extra: Readonly<Record<string, string>> = {}
+): Promise<SignedIn> {
   await setPerson(who);
-  const { jar, verifier, providerUrl } = await startSignIn();
+  const { jar, verifier, providerUrl } = await startSignIn(extra);
   const fields = await atApple(providerUrl);
   edit(fields);
   const callback = await browse(jar, await bounce(fields));
-  expect(isRedirect(callback), await callback.clone().text()).toBe(true);
-  return { code: await toApplication(jar, callback), verifier };
+  return { ...(await toApplication(jar, callback)), verifier };
 }
 
-/** An admin API answer: its status and JSON body. */
-type AdminAnswer = Awaited<ReturnType<Admin['call']>>;
+/** The tokens the application redeems a code for. */
+async function redeem({ code, verifier }: SignedIn): Promise<Record<string, unknown>> {
+  const response = await fetch(`${SERVER}/oauth/token`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: REDIRECT_URI,
+      client_id: clientId,
+      code_verifier: verifier,
+    }).toString(),
+  });
+  const tokens = (await response.json()) as Record<string, unknown>;
+  expect(response.status, JSON.stringify(tokens)).toBe(200);
+  return tokens;
+}
 
 /**
  * Import the team's key into the realm's signer under its Key ID, as an
@@ -319,7 +373,6 @@ beforeAll(async () => {
   const [master] = sql(`SELECT id FROM realms WHERE name = 'master'`);
   if (master === undefined) throw new Error('no master realm');
   realmId = master;
-  admin = await Admin.create(realmId);
   const registered = await fetch(`${SERVER}/oauth/register`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -332,8 +385,9 @@ beforeAll(async () => {
       scope: 'openid email',
     }),
   });
-  expect(registered.status).toBe(201);
+  expect(registered.status, await registered.clone().text()).toBe(201);
   clientId = ((await registered.json()) as { client_id: string }).client_id;
+  admin = await Admin.create(realmId, clientId);
 });
 
 describe('the boot', () => {
@@ -346,7 +400,7 @@ describe('the boot', () => {
         type: 'apple',
         kind: 'upstream-oidc-preset',
         firstParty: false,
-        contract: 'qauth-auth-method/1-rc.0',
+        contract: 'qauth-auth-method/1-rc.1',
       })
     );
   });
@@ -367,7 +421,7 @@ describe('the boot', () => {
       type: 'apple',
       package: PACKAGE,
       firstParty: false,
-      contract: 'qauth-auth-method/1-rc.0',
+      contract: 'qauth-auth-method/1-rc.1',
       displayName: 'Apple',
       enabled: false,
       secrets: [],
@@ -461,12 +515,13 @@ describe('a sign-in before the team’s key is imported', () => {
     const faultsBefore = failedSignIns('method_fault');
     const secretsBefore = (await clientSecrets()).length;
 
-    emptyKeyListReadAt = Date.now();
     const callback = await browse(started.jar, bounced);
 
-    expect(callback.status).toBe(400);
-    expect(await callback.text()).toContain(ERROR_TITLE);
-    expect(callback.headers.get('location')).toBeNull();
+    // Back on the sign-in's page, which says that Apple's sign-in failed.
+    expect(await readStep(pageOf(callback))).toMatchObject({
+      step: STEPS.upstream,
+      error: 'provider_error',
+    });
     expect(failedSignIns('method_fault')).toBe(faultsBefore + 1);
     // Why: the realm's configuration names the client, but its key store
     // holds no client-assertion key for Apple yet, and the signer never
@@ -579,15 +634,7 @@ describe('once the team’s key is imported', () => {
     for (const fragment of pemBody(team.privateKeyPem)) {
       expect(everywhere.includes(fragment), 'a part of the private key').toBe(false);
     }
-
-    // The sign-in before the import made the signer read Apple's key list
-    // empty, and it trusts that list for a minute: wait until it reads the
-    // list again, as an operator's next sign-in would within that minute.
-    if (emptyKeyListReadAt !== undefined) {
-      const wait = emptyKeyListReadAt + SIGNER_KEY_LIST_TRUSTED_MS + 1_000 - Date.now();
-      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-    }
-  }, 120_000);
+  });
 
   // Acceptance (qauth-labs/qauth#1076): the mock accepts the client secret
   // only with the expected claims, a 60-second life and a signature by the
@@ -598,7 +645,11 @@ describe('once the team’s key is imported', () => {
     const who = person();
     const users = userCount();
 
-    await signIn(who);
+    // The import answered, so the signer signs with the key from the next
+    // sign-in on, though the last one failed for want of it.
+    const { steps } = await signIn(who);
+    // The person was asked whether to start a new account.
+    expect(steps[0]).toBe(STEPS.upstreamLink);
 
     const sent = (await clientSecrets()).slice(before);
     expect(sent).toHaveLength(1);
@@ -668,7 +719,8 @@ describe('once the team’s key is imported', () => {
     expect(attributesOf(account)).toEqual(stored);
 
     // And one without it, as Apple sends after the first.
-    await signIn(ada);
+    const returning = await signIn(ada);
+    expect(returning.steps).not.toContain(STEPS.upstreamLink);
     expect(accountsOf(ada.sub)).toEqual([account]);
     expect(attributesOf(account)).toEqual(stored);
     expect(userCount()).toBe(before + 1);
@@ -689,7 +741,7 @@ describe('once the team’s key is imported', () => {
       isPrivateEmail: 'true',
     });
 
-    const { code, verifier } = await signIn(relay);
+    const signedIn = await signIn(relay);
 
     const [account = ''] = accountsOf(relay.sub);
     expect(account).not.toBe('');
@@ -705,22 +757,48 @@ describe('once the team’s key is imported', () => {
       )
     ).toEqual([]);
     // Nor is it the address QAuth gives the application.
-    const tokens = await fetch(`${SERVER}/oauth/token`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'authorization_code',
-        code,
-        redirect_uri: REDIRECT_URI,
-        client_id: clientId,
-        code_verifier: verifier,
-      }).toString(),
-    });
-    const answer = await tokens.text();
-    expect(tokens.status, answer).toBe(200);
-    expect(answer).not.toContain(relay.email);
-    const { id_token: idToken } = JSON.parse(answer) as { id_token: string };
+    const tokens = await redeem(signedIn);
+    expect(JSON.stringify(tokens)).not.toContain(relay.email);
+    const idToken = String(tokens['id_token']);
     expect(claimsOf(idToken)).not.toHaveProperty('email');
     expect(claimsOf(idToken)).not.toHaveProperty('email_verified');
+  });
+});
+
+// Apple's documentation lists no `prompt`, no `max_age` and no `auth_time`.
+describe('a sign-in the application asks to be a new one', () => {
+  const now = () => Math.floor(Date.now() / 1000);
+
+  it.each([{ prompt: 'login' }, { max_age: '0' }])(
+    'asks Apple for auth_time with max_age=0 and no prompt, for %o',
+    async (asked) => {
+      const { providerUrl } = await startSignIn(asked);
+      expect(providerUrl.searchParams.get('max_age')).toBe('0');
+      expect(providerUrl.searchParams.has('prompt')).toBe(false);
+      expect(JSON.parse(providerUrl.searchParams.get('claims') ?? '{}')).toEqual({
+        id_token: { auth_time: { essential: true } },
+      });
+    }
+  );
+
+  it('takes a sign-in whose auth_time says it was just made', async () => {
+    const who = person({ authTime: now() });
+    await signIn(who, undefined, { prompt: 'login' });
+    expect(accountsOf(who.sub)).toHaveLength(1);
+  });
+
+  it.each([
+    ['names no auth_time, as Apple documents its tokens', () => ({})],
+    ['names an old auth_time', () => ({ authTime: now() - 86_400 })],
+  ])('signs nobody in when the ID token %s', async (_case, claims) => {
+    const who = person(claims());
+    await setPerson(who);
+    const { jar, providerUrl } = await startSignIn({ prompt: 'login' });
+    const callback = await browse(jar, await bounce(await atApple(providerUrl)));
+    expect(await readStep(pageOf(callback))).toMatchObject({
+      step: STEPS.upstream,
+      error: 'provider_error',
+    });
+    expect(accountsOf(who.sub)).toEqual([]);
   });
 });

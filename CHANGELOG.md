@@ -8,6 +8,33 @@ release (RELEASING.md).
 
 ## [Unreleased]
 
+For QAuth 0.4. The settings are the same, and nothing changes at Apple; the
+README's "Move from 0.1.0" has the steps.
+
+### Added
+
+- `qauth-plugin.json`, the manifest QAuth 0.4 reads before any of the plugin's
+  code. The build writes it from the compiled package, and CI checks that the
+  tarball holds it.
+- The preset's `clientAssertions`: the settings that hold the Services ID and
+  the Team ID, and the algorithm of Apple's key. QAuth 0.4's admin API and
+  signer read them from the manifest, and without them the signer would sign
+  no client secret for Apple.
+
+### Changed
+
+- **Breaking**: the package needs QAuth 0.4. It is written against the
+  AuthMethod contract `qauth-auth-method/1-rc.1` and depends on
+  `@qauth-labs/plugin-sdk` `0.4.0`; QAuth 0.2 and 0.3 do not load it.
+- Where an application asks for a new sign-in (`prompt=login`, `max_age`), the
+  request to Apple carries `max_age=0` and asks for `auth_time`, without
+  `prompt=login`, which Apple's documentation does not list. It does not list
+  `auth_time` either, and an ID token without it signs nobody in.
+- The end-to-end suite runs QAuth's released `0.4.0` images and signs in
+  through the Interaction API. It also checks a sign-in that must be a new
+  one, and that the imported key signs from the next sign-in on.
+- TypeScript 7, and current Vitest, Oxlint and Oxfmt.
+
 ## [0.1.0] - 2026-11-14
 
 The first release, on npm's `latest` dist-tag. Experimental: QAuth loads it
