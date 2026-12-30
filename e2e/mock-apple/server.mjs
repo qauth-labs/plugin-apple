@@ -17,7 +17,9 @@
  *   months). It redeems each code once, for its `redirect_uri` and, when the
  *   authorization request carried a PKCE challenge, its verifier. The ID
  *   token is signed with RS256 by the mock's own key and carries Apple's
- *   claims: `email`, `email_verified`, `is_private_email`.
+ *   claims: `email`, `email_verified`, `is_private_email`. Apple's
+ *   documentation lists no `auth_time`, so the token has one only when the
+ *   suite sets it.
  *
  * The suite drives it through a control API under `/_control/`: it sets the
  * person who signs in next, and reads back every call the mock answered,
@@ -327,7 +329,7 @@ function token(form, response) {
     ...(signedIn.email === undefined ? {} : { email: signedIn.email }),
     ...(signedIn.emailVerified === undefined ? {} : { email_verified: signedIn.emailVerified }),
     ...(signedIn.isPrivateEmail === undefined ? {} : { is_private_email: signedIn.isPrivateEmail }),
-    auth_time: now,
+    ...(signedIn.authTime === undefined ? {} : { auth_time: signedIn.authTime }),
     nonce_supported: true,
     real_user_status: 2,
   });
