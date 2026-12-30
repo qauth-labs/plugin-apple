@@ -8,6 +8,8 @@ release (RELEASING.md).
 
 ## [Unreleased]
 
+## [0.2.0-rc.0]
+
 For QAuth 0.4. The settings are the same, and nothing changes at Apple; the
 README's "Move from 0.1.0" has the steps.
 
@@ -89,6 +91,7 @@ The first release candidate. Experimental: QAuth loads it only with
   publishing, for a maintainer's approval with 2FA. It refuses to stage a
   package whose manifest names a local or non-registry dependency.
 
-[Unreleased]: https://github.com/qauth-labs/plugin-apple/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/qauth-labs/plugin-apple/compare/v0.2.0-rc.0...HEAD
+[0.2.0-rc.0]: https://github.com/qauth-labs/plugin-apple/compare/v0.1.0...v0.2.0-rc.0
 [0.1.0]: https://github.com/qauth-labs/plugin-apple/compare/v0.1.0-rc.0...v0.1.0
 [0.1.0-rc.0]: https://github.com/qauth-labs/plugin-apple/releases/tag/v0.1.0-rc.0
