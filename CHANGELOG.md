@@ -29,7 +29,8 @@ README's "Move from 0.1.0" has the steps.
 - Where an application asks for a new sign-in (`prompt=login`, `max_age`), the
   request to Apple carries `max_age=0` and asks for `auth_time`, without
   `prompt=login`, which Apple's documentation does not list. It does not list
-  `auth_time` either, and an ID token without it signs nobody in.
+  `auth_time` either, and an ID token without it signs no account in and starts
+  no new one.
 - The end-to-end suite runs QAuth's released `0.4.0` images and signs in
   through the Interaction API. It also checks a sign-in that must be a new
   one, and that the imported key signs from the next sign-in on.

@@ -787,18 +787,36 @@ describe('a sign-in the application asks to be a new one', () => {
     expect(accountsOf(who.sub)).toHaveLength(1);
   });
 
-  it.each([
+  describe.each([
     ['names no auth_time, as Apple documents its tokens', () => ({})],
     ['names an old auth_time', () => ({ authTime: now() - 86_400 })],
-  ])('signs nobody in when the ID token %s', async (_case, claims) => {
-    const who = person(claims());
-    await setPerson(who);
-    const { jar, providerUrl } = await startSignIn({ prompt: 'login' });
-    const callback = await browse(jar, await bounce(await atApple(providerUrl)));
-    expect(await readStep(pageOf(callback))).toMatchObject({
-      step: STEPS.upstream,
-      error: 'provider_error',
+  ])('when the ID token %s', (_case, claims) => {
+    /** `who` answers a request for a new sign-in; the step the server then asks. */
+    async function askedForNewSignIn(who: ApplePerson): Promise<StepView> {
+      await setPerson({ ...who, ...claims() });
+      const { jar, providerUrl } = await startSignIn({ prompt: 'login' });
+      const callback = await browse(jar, await bounce(await atApple(providerUrl)));
+      return readStep(pageOf(callback));
+    }
+
+    it('does not sign in a person who has an account', async () => {
+      const who = person();
+      await signIn(who);
+      expect(accountsOf(who.sub)).toHaveLength(1);
+      expect(await askedForNewSignIn(who)).toMatchObject({
+        step: STEPS.upstream,
+        error: 'provider_error',
+      });
     });
-    expect(accountsOf(who.sub)).toEqual([]);
+
+    it('offers a person who has none no new account', async () => {
+      const who = person();
+      const before = userCount();
+      const view = await askedForNewSignIn(who);
+      expect(view.step).toBe(STEPS.upstreamLink);
+      expect(view.params[STEPS.upstreamLink]).toMatchObject({ create: false });
+      expect(accountsOf(who.sub)).toEqual([]);
+      expect(userCount()).toBe(before);
+    });
   });
 });

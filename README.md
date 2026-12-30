@@ -127,9 +127,10 @@ An application asks for one with `prompt=login` or `max_age`. Apple's
 lists no `prompt` and no `max_age`, and its discovery document lists no
 `auth_time` claim. So QAuth sends Apple `max_age=0` and asks for `auth_time`,
 without `prompt=login`, and the ID token's `auth_time` decides: without it, or
-with an old one, nobody is signed in. Expect such a request to fail with
-Apple; this has not been tried against Apple itself. Other sign-ins need none
-of this.
+with an old one, a person who has an account is not signed in, and one who has
+none is offered no new account, only to join one they sign in to another way.
+Expect such a request to fail with Apple; this has not been tried against
+Apple itself. Other sign-ins need none of this.
 
 ### Attributes
 
@@ -351,8 +352,8 @@ private address. It checks that:
 - a private relay address is kept as `private_relay_email`, never as
   `email`, and the application's ID token carries no email;
 - a sign-in that must be a new one goes to Apple with `max_age=0`, a request
-  for `auth_time` and no `prompt`, and signs nobody in when `auth_time` is
-  absent or old.
+  for `auth_time` and no `prompt`; when `auth_time` is absent or old, it signs
+  no account in and offers no new one.
 
 CI runs both on every pull request. Releases are described in
 [RELEASING.md](RELEASING.md).
