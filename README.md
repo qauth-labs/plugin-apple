@@ -26,6 +26,7 @@ and has its own version line.
 
 | Plugin       | QAuth server               | AuthMethod contract        | Plugin SDK |
 | ------------ | -------------------------- | -------------------------- | ---------- |
+| `0.2.0`      | `0.4`                      | `qauth-auth-method/1-rc.1` | `0.4.0`    |
 | `0.2.0-rc.0` | `0.4`                      | `qauth-auth-method/1-rc.1` | `0.4.0`    |
 | `0.1.0`      | `0.2.4` and later on `0.2` | `qauth-auth-method/1-rc.0` | `0.2.4`    |
 | `0.1.0-rc.0` | `0.2.4` and later on `0.2` | `qauth-auth-method/1-rc.0` | `0.2.4`    |
@@ -168,7 +169,7 @@ lockfile in a `plugins/` directory of your build context,
 mkdir plugins && cd plugins
 npm init --yes > /dev/null
 npm install --package-lock-only --save-exact --omit=dev --omit=peer \
-  --install-strategy=nested --ignore-scripts @qauth-labs/plugin-apple@0.2.0-rc.0
+  --install-strategy=nested --ignore-scripts @qauth-labs/plugin-apple@0.2.0
 ```
 
 read it, commit both files, and install it into a separate stage, nested, so
@@ -280,7 +281,7 @@ the server:
    `0.4` draws no sign-in page itself: the ceremony app must run behind the
    realm's origin first.
 2. Build the image again as in step 2 above: QAuth `0.4.0`, this plugin at
-   `0.2.0-rc.0`, and a Debian build stage in place of Alpine.
+   `0.2.0`, and a Debian build stage in place of Alpine.
 3. Upgrade as the guide says. `AUTH_METHOD_PLUGINS` and `PLUGIN_API_ENABLED`
    stay as they are.
 
