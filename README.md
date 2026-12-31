@@ -123,15 +123,27 @@ nothing is sent to Apple's token endpoint.
 
 ### A sign-in that must be a new one
 
-An application asks for one with `prompt=login` or `max_age`. Apple's
-[documentation of the authorization request](https://developer.apple.com/documentation/signinwithapplerestapi/request-an-authorization-to-the-sign-in-with-apple-server.)
+An application asks for one with `prompt=login` or `max_age`, or by starting a
+set-up with `qauth_action`. QAuth needs one itself for a scope its step-up
+guards, and for the sign-in to an account that another sign-in is being linked
+to.
+
+Apple's [documentation of the authorization request](https://developer.apple.com/documentation/signinwithapplerestapi/request-an-authorization-to-the-sign-in-with-apple-server.)
 lists no `prompt` and no `max_age`, and its discovery document lists no
 `auth_time` claim. So QAuth sends Apple `max_age=0` and asks for `auth_time`,
-without `prompt=login`, and the ID token's `auth_time` decides: without it, or
-with an old one, a person who has an account is not signed in, and one who has
-none is offered no new account, only to join one they sign in to another way.
-Expect such a request to fail with Apple; this has not been tried against
-Apple itself. Other sign-ins need none of this.
+without `prompt=login`, and the ID token's `auth_time` decides. Without it, or
+with an old one, Apple alone does not complete such a request:
+
+- a person whose account has a passkey or an authenticator app is asked for it,
+  and the sign-in goes on once they prove it;
+- a person whose account has neither is not signed in, also when it has a
+  password;
+- a person who has no account is offered no new one, only to join one they sign
+  in to another way.
+
+Expect every such request to end in one of these three ways with Apple; this has
+not been tried against Apple itself. Every other sign-in works without
+`auth_time`.
 
 ### Attributes
 
@@ -353,8 +365,9 @@ private address. It checks that:
 - a private relay address is kept as `private_relay_email`, never as
   `email`, and the application's ID token carries no email;
 - a sign-in that must be a new one goes to Apple with `max_age=0`, a request
-  for `auth_time` and no `prompt`; when `auth_time` is absent or old, it signs
-  no account in and offers no new one.
+  for `auth_time` and no `prompt`; when `auth_time` is absent or old, it does
+  not sign in an account that has no passkey and no authenticator app, and
+  offers no new one.
 
 CI runs both on every pull request. Releases are described in
 [RELEASING.md](RELEASING.md).
