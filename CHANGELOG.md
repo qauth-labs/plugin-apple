@@ -8,6 +8,14 @@ release (RELEASING.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- The README and the entry for `0.2.0-rc.0` said that without a recent
+  `auth_time` from Apple a sign-in that must be a new one is always refused.
+  They now say who can still finish it (a person whose account has a passkey or
+  an authenticator app) and which requests need such a sign-in. Only the text
+  changes.
+
 ## [0.2.0] - 2026-12-30
 
 The release for QAuth 0.4, on npm's `latest` dist-tag. **Breaking**: QAuth 0.2
@@ -53,8 +61,9 @@ README's "Move from 0.1.0" has the steps.
 - Where an application asks for a new sign-in (`prompt=login`, `max_age`), the
   request to Apple carries `max_age=0` and asks for `auth_time`, without
   `prompt=login`, which Apple's documentation does not list. It does not list
-  `auth_time` either, and an ID token without it signs no account in and starts
-  no new one.
+  `auth_time` either. Without it in the ID token a person is asked for their
+  account's passkey or authenticator app instead; one whose account has neither
+  is refused, and no new account is started.
 - The end-to-end suite runs QAuth's released `0.4.0` images and signs in
   through the Interaction API. It also checks a sign-in that must be a new
   one, and that the imported key signs from the next sign-in on.
